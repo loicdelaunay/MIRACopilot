@@ -1,0 +1,29 @@
+[package]
+name = "mira-client"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gpui-kit = {version = "1.0", default-features = false, features = ["gpui-pre","component","assets","x11"]}
+mira-protocol.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+tokio-tungstenite.workspace = true
+futures-util.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+url = "2"
+directories = "6"
+reqwest = {version = "0.12", default-features = false, features = ["blocking", "rustls-tls"]}
+semver = "1"
+ring = "0.17"
+serde.workspace = true
+tempfile = "3"
+zip = { version = "6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+self-replace = "1.5"
+sc-telemetry-client = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.4" }
+sc-field-catalog = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.4" }
+[dev-dependencies]
+sc-telemetry-mock = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.4" }
+
+gpui-kit = {version = "1.0", default-features = false, features = ["test-support"]}

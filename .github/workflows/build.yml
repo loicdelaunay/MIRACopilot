@@ -1,0 +1,120 @@
+name: MIRA
+on:
+  push:
+    branches: [main, release]
+  pull_request:
+    branches: [main, release]
+
+permissions:
+  contents: read
+
+env:
+  MIRA_RELEASE_VERSION: 0.1.${{ github.run_number }}
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: Build & test · ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - os: linux
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    env:
+      CARGO_TARGET_DIR: target/${{ matrix.os }}
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        shell: bash
+        run: |
+          rustup show active-toolchain
+          rustup target add "${{ matrix.target }}"
+          rustc --version
+      - name: Install Protobuf compiler
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check --target "$env:RUNNER_TEMP/proto" protoc-wheel-0==30.2
+          "PROTOC=$env:RUNNER_TEMP/proto/protoc/data/bin/protoc.exe" >> $env:GITHUB_ENV
+      - name: Install musl
+        if: matrix.os == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/${{ matrix.os }}
+          key: mira-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.github/workflows/build.yml') }}
+      - name: Test and build server
+        shell: bash
+        run: |
+          cargo test --locked --release -p mira-server --target ${{ matrix.target }}
+          cargo build --locked --release -p mira-server --target ${{ matrix.target }}
+      - name: Test and build Windows client
+        if: matrix.os == 'windows'
+        shell: bash
+        run: |
+          cargo test --locked --profile desktop -p mira-client --target ${{ matrix.target }}
+          cargo build --locked --profile desktop -p mira-client --target ${{ matrix.target }}
+      - name: Assemble packages and license notices
+        run: python scripts/package.py --system ${{ matrix.os }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mira-${{ matrix.os }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release' && github.repository == 'loicdelaunay/MIRACopilot'
+    runs-on: ubuntu-24.04
+    needs: build
+    environment: release
+    permissions:
+      contents: write
+    concurrency: mira-releases
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: mira-*
+          merge-multiple: true
+      - name: Sign release manifest
+        env:
+          MIRA_UPDATE_KEY: ${{ secrets.MIRA_UPDATE_KEY }}
+        run: /usr/bin/python3 scripts/sign_release.py
+      - name: Publish stable GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$MIRA_RELEASE_VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists"
+            exit 0
+          fi
+          latest=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName' | sort -V | tail -1)
+          if [[ -n "$latest" && $(printf '%s\n' "$latest" "$tag" | sort -V | tail -1) != "$tag" ]]; then
+            echo "A newer build is already published"
+            exit 0
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" --latest --title "MIRA Copilot $tag" --generate-notes \
+            dist/mira-client-windows-x64.zip dist/mira-server-windows-x64.zip dist/mira-server-linux-x64.tar.gz \
+            dist/SHA256SUMS dist/update.json dist/update.json.sig

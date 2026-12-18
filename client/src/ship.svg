@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="270" height="270" viewBox="0 0 270 270">
+<defs>
+ <pattern id="grid" width="15" height="15" patternUnits="userSpaceOnUse"><path d="M0 15V0H15" fill="none" stroke="white" opacity=".14"/></pattern>
+ <g id="wing" stroke="white" fill="none" stroke-linejoin="round">
+ <path fill="white" fill-opacity=".08" stroke-width="1.5" d="M135 26l-6 10-11 60-7 12-10-10-4 5-6 31-18 17-28 25-2 17 45-9 4 11 12-2 4 14 12-3 3 12 12 6"/>
+ <path d="M130 42l-3 57-10 23 6 36 6 7 1 43 5 5M119 94l-2 14-7 6-2 43 13 13 3 32M110 109l-9-3-7 34 1 38 6 3 5-55M92 134l-2 41-43 13 36-32 4-13M46 177l25-11 12-12M92 177l-26 7 3 3M103 182l6-17 10 10-11 8 3 17 8-2-2-17M101 132l-5 25M125 88l-4 12M107 154l-6 29"/>
+ <path d="M97 105l4-16 1 14M93 184l3 8 6-2-1-5zM112 206l1 7 6-2-1-6M48 174l1-17 2 14M124 170l2 29" />
+ <path fill="white" fill-opacity=".4" d="M135 78l-4 16-2 19 6-4M135 112l-6 5-4 14 10-3M118 127l-5 8v17l7 6zM58 179l29-21v5zM101 110l-2 2-2 13 4-2z"/>
+ <path stroke-width="2.5" d="M111 206l9-2M124 216l11 6M94 196l8-2"/>
+ <path opacity=".5" stroke-dasharray="2 3" d="M115 216v19M99 200v14M107 114v37M50 183l24-10"/>
+ </g>
+</defs>
+<circle cx="135" cy="135" r="127" fill="url(#grid)"/>
+<g fill="none" stroke="white">
+ <circle cx="135" cy="135" r="120" opacity=".23"/>
+ <circle cx="135" cy="135" r="115" opacity=".36" stroke-width="4" stroke-dasharray="1 5"/>
+ <circle cx="135" cy="135" r="94" stroke-dasharray="26 5 5 5" opacity=".33"/>
+ <circle cx="135" cy="135" r="62" opacity=".15"/>
+ <path d="M0 135h270M135 0v270" opacity=".42" stroke-dasharray="4 5"/>
+ <path d="M21 98A120 120 0 0 1 86 25M184 25A120 120 0 0 1 249 98M61 230A120 120 0 0 0 209 230" opacity=".65" stroke-width="2"/>
+ <path d="M19 48V32h16M235 32h16v16M19 222v16h16M235 238h16v-16M3 135h20M247 135h20M135 5v10M135 255v10"/>
+</g>
+<use href="#wing"/><use href="#wing" transform="translate(270 0) scale(-1 1)"/>
+</svg>

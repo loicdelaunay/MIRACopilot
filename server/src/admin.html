@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MIRA · Administration</title>
+<link rel="stylesheet" href="admin.css"><script defer src="admin.js"></script>
+<header><div class="brand"><svg width="38" height="32" viewBox="0 0 48 40" fill="currentColor"><path d="M1 34 13 5h7l4 10 4-10h7l12 29h-8L31 15l-7 17-7-17-8 19z"/></svg> MIRA <small>ADMINISTRATION</small></div>
+<button id="logout" hidden>Déconnexion</button></header>
+<main>
+<section id="gate">
+<p class="eyebrow">ACCÈS ADMINISTRATEUR</p><h1>Gestion du serveur</h1>
+<p>Utilisez la clé générée sur le serveur avec <code>mira-server admin-key</code>.</p>
+<form id="login"><label>Clé d’administration<input type="password" name="key" autocomplete="off" placeholder="admin_…" required></label><button class="primary">Se connecter</button></form>
+</section>
+<p role="alert" id="error"></p>
+<div id="dashboard" hidden>
+<div class="between"><div><p class="eyebrow" id="summary"></p><h1>Centre de contrôle</h1></div><button id="refresh">Actualiser</button></div>
+<div id="secret" hidden><label>Invitation à transmettre en privé · affichée une seule fois<input readonly id="invite"></label><button id="copy">Copier</button><button id="hide">Masquer</button></div>
+<div class="columns">
+<section><h2>Comptes</h2>
+<form id="account"><label>Pseudo<input name="name" maxlength="24" required></label>
+<label>E-mail<input type="email" name="email" maxlength="254" required></label>
+<label>Mot de passe<input type="password" name="password" minlength="12" maxlength="256" placeholder="12 caractères minimum" autocomplete="new-password" required></label>
+<button class="primary" id="account-submit">Créer un compte</button><button type="button" id="cancel" hidden>Annuler</button></form>
+<div id="users"></div></section>
+<section><h2>Espaces</h2>
+<form id="room"><label>Nom de l’espace<input name="name" maxlength="24" required></label><label>Chef d’escouade<select id="leaders" name="leader" required></select></label><button class="primary">Créer et obtenir l’invitation</button></form>
+<div id="rooms"></div></section>
+</div></div></main></html>

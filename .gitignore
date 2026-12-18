@@ -1,0 +1,14 @@
+/target/
+/dist/
+/.tools/
+*.db*
+*.sqlite*
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+__pycache__/
+*.pyc
+.venv/

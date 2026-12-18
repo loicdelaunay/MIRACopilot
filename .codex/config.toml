@@ -1,0 +1,4 @@
+[mcp_servers.mira_tests]
+command = "python"
+args = ["mcp/server.py"]
+tool_timeout_sec = 1050
