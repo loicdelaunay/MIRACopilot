@@ -13,12 +13,21 @@ pub const DEFAULT_URL: &str = "wss://loicdelaunay.com/miracopilot/ws";
 
 #[derive(Clone, Default)]
 pub struct Link {
-    pub registered: bool,
+    pub directory: Option<Directory>,
     pub me: String,
     pub squad: Option<Squad>,
     pub status: String,
     pub commands: Option<mpsc::Sender<Action>>,
     pub telemetry: Option<watch::Sender<Option<Telemetry>>>,
+}
+
+#[derive(Clone)]
+pub struct Directory {
+    pub name: String,
+    pub url: String,
+    pub key: String,
+    pub created: bool,
+    pub rooms: Vec<String>,
 }
 
 pub struct Connection {
@@ -58,19 +67,9 @@ pub fn connect(
     mut login: Access,
 ) -> Result<Connection> {
     let url = endpoint(input)?;
-    if let Access::Player(c) = &login {
-        ensure!(c.email.contains('@'), "Adresse e-mail requise");
-        ensure!(
-            (12..=256).contains(&c.password.chars().count()),
-            "Mot de passe de 12 à 256 caractères requis"
-        );
-        if let Some(name) = &c.register_as {
-            ensure!(!name.is_empty(), "Choisissez un pseudo");
-        }
-        ensure!(
-            c.invite.starts_with("join_") || (c.invite.is_empty() && c.register_as.is_some()),
-            "Invitation de l’espace requise"
-        );
+    match &login {
+        Access::Login(l) => ensure!(l.key.starts_with("mira_"), "Clé personnelle mira_… requise"),
+        Access::Signup(s) => ensure!(!s.name.is_empty(), "Choisissez votre pseudo"),
     }
     let (tx, state) = watch::channel(Link {
         status: "Connexion…".into(),
@@ -81,6 +80,10 @@ pub fn connect(
             match session(&url, &mut login, &tx).await {
                 Ok(false) => break,
                 Ok(true) => sleep(Duration::from_secs(5)).await,
+                Err(_) if matches!(login,Access::Signup(_))=>{
+                    tx.send_replace(Link{status:"Inscription non confirmée • contactez l’administrateur si le pseudo est pris".into(),..Default::default()});
+                    break;
+                }
                 Err(_) => {
                     tx.send_replace(Link {
                         status: "Serveur indisponible • nouvel essai dans 3 s".into(),
@@ -120,12 +123,16 @@ async fn session(url: &str, login: &mut Access, tx: &watch::Sender<Link>) -> Res
                 last_input=Instant::now();
                 match msg {
                     Some(Ok(Message::Text(json)))=>match serde_json::from_str::<Event>(&json)?{
-                        Event::Registered=>{
-                            tx.send_replace(Link{status:"Compte créé. Connectez-vous avec une invitation.".into(),registered:true,..Default::default()});
+                        Event::Spaces{name,rooms,key}=>{
+                            let (key,created)=match login{
+                                Access::Login(l)=>(l.key.clone(),false),
+                                Access::Signup(_)=>(key.ok_or_else(||anyhow::anyhow!("Clé absente"))?,true),
+                            };
+                            let status=if rooms.is_empty(){"Aucun espace attribué • contactez l’administrateur"}else{"Choisissez un espace"};
+                            tx.send_replace(Link{me:name.clone(),directory:Some(Directory{name,url:url.into(),key,created,rooms}),status:status.into(),..Default::default()});
                             return Ok(false)
                         }
                         Event::Welcome(name)=>{
-                            if let Access::Player(c)=login { c.register_as=None; }
                             link.me=name;
                         }
                         Event::State(state)=>{

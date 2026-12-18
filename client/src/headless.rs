@@ -85,6 +85,28 @@ fn dashboard(cx: &mut TestAppContext) {
         }
         let p=panel.read(cx);
         if custom.is_none(){assert!(p.error.is_empty());}
-        println!("MIRA_RESULT={}",json!({"steps":history,"squad":p.shared.squad}));
+        let mut result=json!({"steps":history,"squad":p.shared.squad});
+        if custom.is_none(){
+            panel.update(cx,|p,cx|{
+                p.simulate(false);
+                p.page=Page::Settings;
+                p.account=Some(crate::link::Directory{
+                    name:"Wing".into(),url:"ws://127.0.0.1:1/ws".into(),key:"mira_sample".into(),created:false,
+                    rooms:vec!["Blue".into(),"Red".into()]
+                });
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.click(("space",1usize),cx);
+            assert!(panel.read(cx).connection.is_some());
+            window.click("offline",cx);
+            let p=panel.read(cx);
+            assert!(p.connection.is_none() && p.account.is_some() && !p.demo && !p.sharing);
+            window.click("settings",cx);
+            window.click("logout",cx);
+            assert!(panel.read(cx).account.is_none());
+            result["offline_and_logout"]=true.into();
+        }
+        println!("MIRA_RESULT={}",result);
     }).unwrap();
 }

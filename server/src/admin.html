@@ -8,21 +8,27 @@
 <main>
 <section id="gate">
 <p class="eyebrow">ACCÈS ADMINISTRATEUR</p><h1>Gestion du serveur</h1>
-<p>Utilisez la clé générée sur le serveur avec <code>mira-server admin-key</code>.</p>
-<form id="login"><label>Clé d’administration<input type="password" name="key" autocomplete="off" placeholder="admin_…" required></label><button class="primary">Se connecter</button></form>
+<form id="login" hidden>
+<label id="bootstrap" hidden>Clé initiale du serveur · <code>mira-server admin-key</code><input type="password" name="key" autocomplete="off"></label>
+<label>E-mail administrateur<input name="email" type="email" required autocomplete="username"></label>
+<label>Mot de passe<input name="password" type="password" autocomplete="current-password" minlength="12" maxlength="256" placeholder="12 caractères minimum" required></label>
+<button class="primary" id="enter">Se connecter</button></form>
 </section>
 <p role="alert" id="error"></p>
 <div id="dashboard" hidden>
 <div class="between"><div><p class="eyebrow" id="summary"></p><h1>Centre de contrôle</h1></div><button id="refresh">Actualiser</button></div>
-<div id="secret" hidden><label>Invitation à transmettre en privé · affichée une seule fois<input readonly id="invite"></label><button id="copy">Copier</button><button id="hide">Masquer</button></div>
+<div id="secret" hidden><label>Clé joueur à transmettre en privé · affichée une seule fois<input readonly id="invite"></label><button id="copy">Copier</button><button id="hide">Masquer</button></div>
+<section class="policy"><form id="config">
+<label>Création de comptes<select id="mode"><option value="closed">Administrateur uniquement</option><option value="open">Inscription ouverte</option></select></label>
+<label>Espace des nouveaux inscrits<select id="lobby"></select></label>
+<button class="primary">Enregistrer</button></form></section>
 <div class="columns">
 <section><h2>Comptes</h2>
 <form id="account"><label>Pseudo<input name="name" maxlength="24" required></label>
-<label>E-mail<input type="email" name="email" maxlength="254" required></label>
-<label>Mot de passe<input type="password" name="password" minlength="12" maxlength="256" placeholder="12 caractères minimum" autocomplete="new-password" required></label>
-<button class="primary" id="account-submit">Créer un compte</button><button type="button" id="cancel" hidden>Annuler</button></form>
+<label>Espace initial<select id="initial"></select></label>
+<button class="primary">Créer et obtenir la clé</button></form>
 <div id="users"></div></section>
 <section><h2>Espaces</h2>
-<form id="room"><label>Nom de l’espace<input name="name" maxlength="24" required></label><label>Chef d’escouade<select id="leaders" name="leader" required></select></label><button class="primary">Créer et obtenir l’invitation</button></form>
+<form id="room"><label>Nom de l’espace<input name="name" maxlength="24" required></label><label>Chef d’escouade<select id="leaders" name="leader" required></select></label><button class="primary">Créer l’espace</button></form>
 <div id="rooms"></div></section>
 </div></div></main></html>

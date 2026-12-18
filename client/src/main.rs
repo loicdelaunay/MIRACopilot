@@ -13,7 +13,7 @@ use gpui_kit::{
     *,
 };
 use link::{Connection, Link};
-use mira_protocol::{Access, Action, Credentials, Telemetry};
+use mira_protocol::{Access, Action, Login, Signup, Telemetry};
 use prefs::Preferences;
 use std::time::{Duration, Instant};
 
@@ -43,10 +43,9 @@ struct Panel {
     auto_update: bool,
     updater: Option<tokio::sync::watch::Receiver<update::State>>,
     update_state: update::State,
-    email: Entity<InputState>,
+    account: Option<link::Directory>,
     nickname: Entity<InputState>,
-    password: Entity<InputState>,
-    invite: Entity<InputState>,
+    key: Entity<InputState>,
     phrase: Entity<InputState>,
     directive: Entity<InputState>,
     sharing: bool,
@@ -106,10 +105,9 @@ impl Panel {
             },
             auto_update,
             updater,
-            email: input("pilote@exemple.fr", false, String::new()),
+            account: None,
             nickname: input("Pseudo dans l’escouade", false, String::new()),
-            password: input("12 caractères minimum", true, String::new()),
-            invite: input("join_…", true, String::new()),
+            key: input("mira_…", true, String::new()),
             phrase: input("Game Telemetry Passphrase", true, String::new()),
             directive: input("Ex. Couvrir l’entrée du hangar 04", false, String::new()),
             sharing: false,
@@ -158,10 +156,18 @@ impl Panel {
             && conn.state.has_changed().unwrap_or(true)
         {
             let state = conn.state.borrow_and_update().clone();
-            if state.registered && !self.shared.registered
-                || state.squad.is_some() && self.shared.squad.is_none()
-            {
+            if let Some(directory) = &state.directory {
+                let mut account = directory.clone();
+                account.created |= self
+                    .account
+                    .as_ref()
+                    .is_some_and(|a| a.created && a.key == account.key);
+                self.account = Some(account);
                 self.register = false;
+                self.connection = None;
+            }
+            if state.squad.is_some() && self.shared.squad.is_none() && self.page == Page::Settings {
+                self.page = Page::Squad;
             }
             let changed = self.shared.status != state.status || self.shared.squad != state.squad;
             // Consent belongs to one WebSocket, even if a quick reconnect skips the offline view.
@@ -222,6 +228,7 @@ impl Panel {
         }
         self.stop_sharing();
         self.demo = on;
+        self.account = None;
         self.game = None;
         self.connection = None;
         self.shared = if on { demo::link() } else { Link::default() };
@@ -238,14 +245,41 @@ impl Panel {
 
     fn join(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let addr = self.url.read(cx).value().trim().to_owned();
-        let login = Access::Player(Credentials {
-            email: self.email.read(cx).value().trim().into(),
-            password: self.password.read(cx).value().to_string(),
-            register_as: self
-                .register
-                .then(|| self.nickname.read(cx).value().trim().into()),
-            invite: self.invite.read(cx).value().trim().into(),
-        });
+        let login = if self.register {
+            Access::Signup(Signup {
+                name: self.nickname.read(cx).value().trim().into(),
+            })
+        } else {
+            Access::Login(Login {
+                key: self.key.read(cx).value().trim().into(),
+                room: String::new(),
+            })
+        };
+        self.connect(addr, login);
+        if self.connection.is_some() {
+            self.key.update(cx, |i, cx| i.set_value("", window, cx));
+        }
+    }
+    fn offline(&mut self) {
+        self.simulate(false);
+        self.stop_sharing();
+        self.shared = Link::default();
+        self.connection = None;
+        self.target = None;
+        self.register = false;
+    }
+    fn select_room(&mut self, room: String) {
+        if let Some(a) = &self.account {
+            self.connect(
+                a.url.clone(),
+                Access::Login(Login {
+                    key: a.key.clone(),
+                    room,
+                }),
+            );
+        }
+    }
+    fn connect(&mut self, addr: String, login: Access) {
         match link::connect(&self.runtime, &addr, login) {
             Ok(conn) => {
                 self.simulate(false);
@@ -256,9 +290,6 @@ impl Panel {
                 if let Some(prefs) = &self.prefs {
                     let _ = prefs.set("endpoint", &addr);
                 }
-                self.password
-                    .update(cx, |i, cx| i.set_value("", window, cx));
-                self.invite.update(cx, |i, cx| i.set_value("", window, cx));
             }
             Err(e) => self.error = e.to_string(),
         }

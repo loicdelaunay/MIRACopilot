@@ -54,7 +54,7 @@ pub fn link() -> Link {
     })
     .collect();
     Link {
-        registered: false,
+        directory: None,
         me: "Vega".into(),
         status: "Simulation locale".into(),
         commands: None,

@@ -1,7 +1,7 @@
 use crate::{Shared, db, run};
 use anyhow::{Result, bail, ensure};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
-use mira_protocol::{Access, Credentials};
+use rusqlite::OptionalExtension;
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex},
@@ -62,64 +62,57 @@ async fn password(value: String, stored: Option<String>) -> Result<String> {
     .await?
 }
 
-pub async fn create(
+pub async fn authenticate(
     hub: &Shared,
-    name: String,
+    bootstrap: Option<String>,
     email: String,
     plain: String,
-    reset: bool,
-) -> Result<Vec<u8>> {
-    let email = address(&email)?;
-    let hash = password(plain, None).await?;
-    run(hub, move |h| {
-        db::save_player(&mut h.db, &name, &email, &hash, reset)
-    })
-    .await
-    .map_err(|_| anyhow::anyhow!("Pseudo invalide ou compte déjà utilisé"))
-}
-
-pub async fn authenticate(hub: &Shared, access: Access) -> Result<Option<db::Ticket>> {
-    let Credentials {
-        register_as,
-        email,
-        password: plain,
-        invite,
-    } = match access {
-        Access::Legacy(login) => return Ok(Some((&login).into())),
-        Access::Player(player) => player,
-    };
+) -> Result<String> {
     let email = address(&email)?;
     throttle(&email)?;
-    let code = db::digest(invite.trim());
-    let key = if let Some(name) = register_as {
-        // Validate the invitation before creating an account when joining immediately.
-        if !invite.is_empty() {
-            let hash = code.clone();
+    let address = email.clone();
+    let check = bootstrap.clone();
+    let stored = run(hub, move |h| {
+        if let Some(key) = check {
             ensure!(
-                run(hub, move |h| Ok(h.db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM rooms WHERE invite_hash=?)",
-                    [hash],
-                    |r| r.get::<_, bool>(0)
-                )?))
-                .await?,
-                "Invitation incorrecte"
+                db::admin(&h.db, &key)?,
+                "Clé d’initialisation incorrecte ou déjà utilisée"
             );
+            Ok(None)
+        } else {
+            Ok(h.db
+                .query_row(
+                    "SELECT password FROM administrator WHERE email=?",
+                    [address],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?)
         }
-        let key = create(hub, name, email.clone(), plain, false).await?;
-        if invite.is_empty() {
-            return Ok(None);
-        }
-        key
-    } else {
-        let address = email.clone();
-        let found = run(hub, move |h| db::player(&h.db, &address)).await?;
-        let Some((hash, key)) = found else {
-            let _ = password(plain, None).await;
-            bail!(INVALID);
-        };
-        password(plain, Some(hash)).await?;
-        key
-    };
+    })
+    .await?;
+    let missing = stored.is_none() && bootstrap.is_none();
+    let hash = password(plain, stored).await?;
+    if missing {
+        bail!(INVALID)
+    }
     ATTEMPTS.lock().unwrap().remove(&email);
-    Ok(Some(db::Ticket { key, invite: code }))
+    run(hub, move |h| {
+        let tx = h.db.transaction()?;
+        if let Some(key) = bootstrap {
+            ensure!(
+                tx.execute("DELETE FROM management WHERE hash=?", [db::digest(&key)])? == 1,
+                "Clé déjà utilisée"
+            );
+            tx.execute("INSERT INTO administrator VALUES(1,?,?)", [email, hash])?;
+        }
+        let session = db::token("session");
+        tx.execute("DELETE FROM sessions WHERE expires<=unixepoch()", [])?;
+        tx.execute(
+            "INSERT INTO sessions VALUES(?,unixepoch()+28800)",
+            [db::digest(&session)],
+        )?;
+        tx.commit()?;
+        Ok(session)
+    })
+    .await
 }

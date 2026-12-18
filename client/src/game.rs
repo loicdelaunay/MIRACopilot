@@ -172,7 +172,7 @@ mod tests {
 mod wire {
     use super::*;
     use futures_util::{SinkExt, StreamExt};
-    use mira_protocol::{Access, Action, Credentials, Event, Squad};
+    use mira_protocol::{Access, Action, Event, Login, Squad};
     use sc_telemetry_mock::{MockServer, sample_frames};
     use tokio_tungstenite::{accept_async, tungstenite::Message};
 
@@ -189,11 +189,9 @@ mod wire {
         let mut link = crate::link::connect(
             &tokio::runtime::Handle::current(),
             &addr,
-            Access::Player(Credentials {
-                email: "pilot@example.org".into(),
-                password: "not-a-real-password".into(),
-                register_as: None,
-                invite: "join_test".into(),
+            Access::Login(Login {
+                key: "mira_test".into(),
+                room: "Blue".into(),
             }),
         )
         .unwrap();
@@ -202,7 +200,7 @@ mod wire {
                 .await
                 .unwrap();
             let login = socket.next().await.unwrap().unwrap();
-            assert!(serde_json::from_str::<Credentials>(login.to_text().unwrap()).is_ok());
+            assert!(serde_json::from_str::<Login>(login.to_text().unwrap()).is_ok());
             for event in [
                 Event::Welcome("Pilot".into()),
                 Event::State(Squad {

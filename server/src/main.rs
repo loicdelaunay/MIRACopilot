@@ -35,7 +35,7 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Cmd {
-    /// Générer ou remplacer la clé de gestion de l’interface /admin
+    /// Générer la clé de création du premier administrateur
     AdminKey,
     /// Lancer le service WebSocket
     Serve {
@@ -50,7 +50,7 @@ enum Cmd {
     },
     /// Créer un compte et afficher sa clé personnelle une seule fois
     Account { name: String },
-    /// Créer un espace et afficher son invitation
+    /// Créer un espace et affecter son chef
     Room {
         name: String,
         #[arg(long)]
@@ -58,8 +58,6 @@ enum Cmd {
     },
     /// Remplacer une clé de compte
     RotateKey { name: String },
-    /// Remplacer une invitation
-    RotateInvite { name: String },
     /// Supprimer l’espace et ses directives
     DeleteRoom { name: String },
     /// Supprimer un joueur qui ne dirige plus d’espace
@@ -108,7 +106,6 @@ async fn main() -> Result<()> {
         Cmd::AdminKey => println!("{}", db::admin_key(&db)?),
         Cmd::RotateKey { name } => println!("{}", db::account(&db, &name, true)?),
         Cmd::Room { name, leader } => println!("{}", db::room(&db, &name, &leader)?),
-        Cmd::RotateInvite { name } => println!("{}", db::rotate_room(&db, &name)?),
         Cmd::DeleteRoom { name } => ensure!(
             db.execute("DELETE FROM rooms WHERE name=?", [name])? == 1,
             "Espace inconnu"
@@ -233,8 +230,8 @@ impl Hub {
         String,
         watch::Receiver<axum::extract::ws::Utf8Bytes>,
     )> {
-        let (name, room, leader) =
-            db::auth(&self.db, login)?.ok_or(anyhow::anyhow!("Clé ou invitation incorrecte"))?;
+        let (name, room, leader) = db::auth(&self.db, login)?
+            .ok_or(anyhow::anyhow!("Clé invalide ou espace non autorisé"))?;
         let order = db::restore(&self.db, &room, &name)?;
         let channel = self.rooms.entry(room.clone()).or_insert_with(|| Room {
             last_sample: HashMap::new(),
@@ -316,10 +313,25 @@ async fn session(mut ws: WebSocket, hub: Shared) -> Result<()> {
     };
     let access = serde_json::from_str::<Access>(&msg)?;
     drop(msg);
-    let login = match accounts::authenticate(&hub, access).await {
-        Ok(Some(ticket)) => Arc::new(ticket),
-        Ok(None) => return event(&mut ws, Event::Registered).await,
-        Err(e) => return event(&mut ws, Event::Refused(e.to_string())).await,
+    let login = match access {
+        Access::Login(login) if !login.room.is_empty() => Arc::new(db::Ticket::from(&login)),
+        other => {
+            let reply = run(&hub, move |h| {
+                let (raw, created) = match other {
+                    Access::Signup(s) => (db::signup(&mut h.db, &s.name)?, true),
+                    Access::Login(l) => (l.key, false),
+                };
+                let (name, rooms) = db::spaces(&h.db, &db::digest(&raw))?;
+                Ok(Event::Spaces {
+                    name,
+                    rooms,
+                    key: created.then_some(raw),
+                })
+            })
+            .await
+            .unwrap_or_else(|e| Event::Refused(e.to_string()));
+            return event(&mut ws, reply).await;
+        }
     };
     let auth = login.clone();
     let (name, room, mut rx) = match run(&hub, move |h| h.join(&auth)).await {

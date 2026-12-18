@@ -5,11 +5,11 @@ use std::time::Duration;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 
 type Peer = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
-async fn login(addr: &str, key: &str, invite: &str) -> Peer {
+async fn login(addr: &str, key: &str, room: &str) -> Peer {
     let (mut peer, _) = connect_async(addr).await.unwrap();
     let msg = serde_json::to_string(&Login {
         key: key.into(),
-        invite: invite.into(),
+        room: room.into(),
     })
     .unwrap();
     peer.send(Message::Text(msg.into())).await.unwrap();
@@ -49,6 +49,7 @@ async fn squad_round_trip() {
     let captain = db::account(&db, "Lead", false).unwrap();
     let wing = db::account(&db, "Wing", false).unwrap();
     let invitation = db::room(&db, "Blue", "Lead").unwrap();
+    db::assign(&db, "Wing", "Blue", true).unwrap();
     let other = db::room(&db, "Red", "Wing").unwrap();
     let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}/ws", socket.local_addr().unwrap());
@@ -235,13 +236,13 @@ async fn squad_round_trip() {
 fn revoked_credentials() {
     let db = db::open(std::path::Path::new(":memory:")).unwrap();
     let key = db::account(&db, "One", false).unwrap();
-    let invite = db::room(&db, "A", "One").unwrap();
-    let mut login = Login { key, invite };
+    let room = db::room(&db, "A", "One").unwrap();
+    let mut login = Login { key, room };
     let next = db::account(&db, "One", true).unwrap();
     assert!(db::auth(&db, &(&login).into()).unwrap().is_none());
     login.key = next;
     assert!(db::auth(&db, &(&login).into()).unwrap().is_some());
-    db::rotate_room(&db, "A").unwrap();
+    db.execute("DELETE FROM rooms", []).unwrap();
     assert!(db::auth(&db, &(&login).into()).unwrap().is_none());
 }
 
@@ -266,7 +267,7 @@ async fn authenticated_tls() {
     let url = format!("wss://{}/ws", socket.local_addr().unwrap());
     let db = db::open(std::path::Path::new(":memory:")).unwrap();
     let key = db::account(&db, "Lead", false).unwrap();
-    let invite = db::room(&db, "Blue", "Lead").unwrap();
+    let room = db::room(&db, "Blue", "Lead").unwrap();
     let server = tokio::spawn(async move {
         axum_server::from_tcp_rustls(socket, config)
             .unwrap()
@@ -280,9 +281,7 @@ async fn authenticated_tls() {
             .unwrap();
     client
         .send(Message::Text(
-            serde_json::to_string(&Login { key, invite })
-                .unwrap()
-                .into(),
+            serde_json::to_string(&Login { key, room }).unwrap().into(),
         ))
         .await
         .unwrap();
@@ -296,12 +295,13 @@ fn expiry_is_per_pilot_and_never_saved() {
     use mira_protocol::Telemetry;
     let db = db::open(std::path::Path::new(":memory:")).unwrap();
     let key = db::account(&db, "Lead", false).unwrap();
-    let invite = db::room(&db, "Blue", "Lead").unwrap();
+    let room = db::room(&db, "Blue", "Lead").unwrap();
+    let before = db.total_changes();
     let mut hub = Hub {
         db,
         rooms: Default::default(),
     };
-    let (_, _, _watch) = hub.join(&(&Login { key, invite }).into()).unwrap();
+    let (_, _, _watch) = hub.join(&(&Login { key, room }).into()).unwrap();
     hub.action(
         "Blue",
         "Lead",
@@ -322,7 +322,7 @@ fn expiry_is_per_pilot_and_never_saved() {
     );
     channel.flush(now + Duration::from_secs(5));
     assert!(channel.state.members[0].telemetry.is_none());
-    assert_eq!(hub.db.total_changes(), 2);
+    assert_eq!(hub.db.total_changes(), before);
     assert!(
         serde_json::from_str::<Action>(
             r#"{"type":"Publish","sample":{"health":75,"location":"hidden"}}"#
@@ -331,7 +331,7 @@ fn expiry_is_per_pilot_and_never_saved() {
     );
 }
 #[tokio::test]
-async fn admin_and_email_login() {
+async fn admin_and_space_selection() {
     use serde_json::{Value, json};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let db = db::open(std::path::Path::new(":memory:")).unwrap();
@@ -350,64 +350,126 @@ async fn admin_and_email_login() {
         let mut res = String::new();
         s.read_to_string(&mut res).await.unwrap();
         let (header, body) = res.split_once("\r\n\r\n").unwrap();
-        assert!(
-            header.starts_with(if token == "bad" {
-                "HTTP/1.1 401"
-            } else {
-                "HTTP/1.1 200"
-            }),
-            "{res}"
+        (
+            header[9..12].parse::<u16>().unwrap(),
+            serde_json::from_str::<Value>(body).unwrap(),
+        )
+    };
+    let setup =
+        json!({"op":"setup","key":key,"email":"a@example.net","password":"testing password"});
+    assert_eq!(post(key.clone(), json!({"op":"list"})).await.0, 401);
+    assert_eq!(post("".into(), setup.clone()).await.0, 200);
+    assert_eq!(post("".into(), setup).await.0, 400);
+    assert_eq!(
+        post(
+            "".into(),
+            json!({"op":"login","email":"a@example.net","password":"invalid password"})
+        )
+        .await
+        .0,
+        400
+    );
+    let auth = post(
+        "".into(),
+        json!({"op":"login","email":"A@example.net","password":"testing password"}),
+    )
+    .await;
+    let token = auth.1["session"].as_str().unwrap();
+    let api = |body| post(token.to_owned(), body);
+    let url = format!("ws://{addr}/miracopilot/ws");
+    let signup = || async {
+        let (mut peer, _) = connect_async(&url).await.unwrap();
+        peer.send(Message::Text(r#"{"name":"Guest"}"#.into()))
+            .await
+            .unwrap();
+        read(&mut peer).await
+    };
+    assert!(matches!(signup().await, Event::Refused(_)));
+    assert_eq!(
+        api(json!({"op":"create_account","name":"Lead"})).await.0,
+        200
+    );
+    for room in ["Blue", "Red"] {
+        assert_eq!(
+            api(json!({"op":"create_room","name":room,"leader":"Lead"}))
+                .await
+                .0,
+            200
         );
-        serde_json::from_str::<Value>(body).unwrap()
-    };
-    post("bad".into(), json!({"op":"list"})).await;
-    let api = |body| post(key.clone(), body);
-    api(json!({"op":"create_account","name":"Lead","email":"a@example.net","password":"testing password"})).await;
-    let room = api(json!({"op":"create_room","name":"Blue","leader":"Lead"})).await;
-    let invite = room["invite"].as_str().unwrap();
-    let join = |password: &str, register: bool, code: &str| {
-        let body = json!({"email":"WING@example.net","password":password,"register_as":register.then_some("Wing"),"invite":code});
-        async move {
-            let (mut peer, _) = connect_async(format!("ws://{addr}/miracopilot/ws"))
-                .await
-                .unwrap();
-            peer.send(Message::Text(body.to_string().into()))
-                .await
-                .unwrap();
-            read(&mut peer).await
-        }
-    };
+    }
+    let pilot = api(json!({"op":"create_account","name":"Wing","room":"Blue"}))
+        .await
+        .1;
+    let key = pilot["key"].as_str().unwrap();
+    assert!(
+        matches!(read(&mut login(&url,key,"").await).await,Event::Spaces{name,rooms,key:None} if name=="Wing" && rooms==["Blue"])
+    );
     assert!(matches!(
-        join("pilot password", true, "").await,
-        Event::Registered
-    ));
-    assert!(matches!(
-        join("wrong password", false, invite).await,
+        read(&mut login(&url, key, "Red").await).await,
         Event::Refused(_)
     ));
+    assert_eq!(
+        api(json!({"op":"assign","name":"Wing","room":"Red","enabled":true}))
+            .await
+            .0,
+        200
+    );
+    assert!(
+        matches!(read(&mut login(&url,key,"").await).await,Event::Spaces{rooms,..} if rooms==["Blue","Red"])
+    );
     assert!(matches!(
-        join("pilot password", false, invite).await,
+        read(&mut login(&url, key, "Red").await).await,
         Event::Welcome(_)
     ));
-    api(json!({"op":"reset_account","name":"Wing","email":"wing@example.net","password":"changed password"})).await;
+    assert_eq!(
+        api(json!({"op":"assign","name":"Wing","room":"Blue","enabled":false}))
+            .await
+            .0,
+        200
+    );
     assert!(matches!(
-        join("pilot password", false, invite).await,
+        read(&mut login(&url, key, "Blue").await).await,
         Event::Refused(_)
     ));
-    api(json!({"op":"transfer","name":"Blue","leader":"Wing"})).await;
-    let list = api(json!({"op":"list"})).await;
-    assert_eq!(list["rooms"][0]["leader"], "Wing");
-    assert!(!list.to_string().contains("argon2"));
-    let new = api(json!({"op":"rotate_invite","name":"Blue"})).await;
-    assert!(matches!(
-        join("changed password", false, invite).await,
-        Event::Refused(_)
-    ));
-    assert!(matches!(
-        join("changed password", false, new["invite"].as_str().unwrap()).await,
-        Event::Welcome(_)
-    ));
-    api(json!({"op":"delete_room","name":"Blue"})).await;
-    api(json!({"op":"delete_account","name":"Wing"})).await;
+    assert_eq!(
+        api(json!({"op":"configure","opened":true,"lobby":"Red"}))
+            .await
+            .0,
+        200
+    );
+    assert!(
+        matches!(signup().await,Event::Spaces{key:Some(k),rooms,..} if k.starts_with("mira_")&&rooms==["Red"])
+    );
+    let list = api(json!({"op":"list"})).await.1;
+    assert!(!list.to_string().contains(key));
+    assert_eq!(api(json!({"op":"logout"})).await.0, 200);
+    assert_eq!(api(json!({"op":"list"})).await.0, 401);
     server.abort();
+}
+
+#[test]
+fn upgrade_preserves_accounts_and_requires_explicit_membership() {
+    let path = std::env::temp_dir().join(db::token("mira-test") + ".db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE accounts(name TEXT PRIMARY KEY COLLATE NOCASE,key_hash BLOB UNIQUE NOT NULL);
+        CREATE TABLE rooms(name TEXT PRIMARY KEY COLLATE NOCASE,invite_hash BLOB UNIQUE NOT NULL,leader TEXT NOT NULL REFERENCES accounts(name));").unwrap();
+    let lead = db::account(&db, "Lead", false).unwrap();
+    let wing = db::account(&db, "Wing", false).unwrap();
+    db::room(&db, "Blue", "Lead").unwrap();
+    drop(db);
+    let db = db::open(&path).unwrap();
+    assert_eq!(db::spaces(&db, &db::digest(&lead)).unwrap().1, ["Blue"]);
+    assert!(db::spaces(&db, &db::digest(&wing)).unwrap().1.is_empty());
+    db::assign(&db, "Wing", "Blue", true).unwrap();
+    db.execute(
+        "INSERT INTO administrator VALUES(1,'admin@example.org','test')",
+        [],
+    )
+    .unwrap();
+    assert!(db::admin_key(&db).is_err());
+    drop(db);
+    let db = db::open(&path).unwrap();
+    assert_eq!(db::spaces(&db, &db::digest(&wing)).unwrap().1, ["Blue"]);
+    drop(db);
+    std::fs::remove_file(path).unwrap();
 }

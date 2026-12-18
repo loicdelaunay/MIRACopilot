@@ -16,8 +16,13 @@ Le client lit la dernière trame disponible sur le port local 2942 à une fréqu
 
 ### Escouade et ordres
 
-Dans **Configurer**, gardez `wss://loicdelaunay.com/miracopilot/ws` ou indiquez votre propre serveur. Choisissez **Créer un compte**, entrez votre pseudo, votre e-mail et un mot de passe MIRA distinct de 12 à 256 caractères. Ajoutez le code `join_…` pour rejoindre immédiatement un espace. Sans invitation, le compte est créé seul. Pour rejoindre ensuite, utilisez votre e-mail, votre mot de passe et le code fourni par le chef. Ne communiquez jamais vos identifiants RSI ou la phrase du jeu à l’hôte.
+Dans **Configurer → Connexion**, gardez `wss://loicdelaunay.com/miracopilot/ws` ou indiquez votre propre serveur. Saisissez votre clé personnelle `mira_…` puis cliquez sur **Afficher mes espaces**. Choisissez un espace autorisé, même si vous n’en avez qu’un. Il n’y a plus de code d’invitation ni de mot de passe joueur.
 
+Si les inscriptions sont ouvertes, utilisez **Inscription**, choisissez un pseudo et copiez immédiatement votre clé dans un gestionnaire de mots de passe. Toute personne disposant de cette clé peut accéder à votre compte. Si la clé est perdue, demandez son renouvellement à l’administrateur.
+
+- **Hors ligne** coupe la connexion à l’escouade et le partage, tout en conservant la télémétrie locale du jeu et la clé en mémoire. Retournez dans **Configurer** pour choisir un autre espace.
+- **Déconnexion** oublie le compte en mémoire. À la fermeture du client, la clé est également oubliée.
+- **Quitter et actualiser la liste** quitte l’espace actif et récupère les nouvelles affectations. Si la liste est vide, demandez à l’administrateur de vous affecter à un espace.
 - La présence et le statut choisi manuellement sont diffusés en temps réel. SOS et Besoin de renfort remontent en tête de liste. L’onglet Escouade affiche le nombre d’alliés concernés, en rouge si l’un d’eux a envoyé un SOS. Chaque pilote garde le contrôle de ses mesures.
 - Le chef peut sélectionner un membre ou **Tous sauf moi**. Chaque destinataire connecté reçoit une directive de 160 caractères maximum. Toute l’escouade peut lire les directives et leur progression. Évitez les informations privées.
 - Un seul ordre est conservé par joueur et par espace. Le chef peut le remplacer ou l’annuler avec la croix. Seul le destinataire peut le confirmer puis le terminer.
@@ -59,9 +64,15 @@ tar xzf mira-server-linux-x64.tar.gz
 ./mira-server --db ./mira.db serve
 ```
 
-Conservez la clé affichée par la première commande dans un gestionnaire de mots de passe. Relancer `admin-key` remplace la clé précédente. Pour les démarrages suivants, exécutez seulement `serve`.
+### Première connexion et gestion
 
-Ouvrez [la console locale](http://127.0.0.1:8787/admin), saisissez la clé puis créez le compte du chef ou attendez son inscription. Créez un espace en sélectionnant ce chef, copiez le code affiché une seule fois et transmettez-le aux membres par un canal privé. La console permet de renouveler l’invitation, de transférer le commandement, de supprimer un compte ou un espace et de réinitialiser les accès. Pour migrer un ancien compte à clé, attribuez-lui un e-mail et un mot de passe depuis la console.
+1. Ouvrez [la console locale](http://127.0.0.1:8787/admin) et entrez la clé `admin_…` produite par `admin-key`, votre adresse e-mail et un mot de passe de 12 à 256 caractères. Conservez ces identifiants. La clé initiale est consommée lors de la création du premier administrateur. Elle ne sert ensuite plus et ne peut pas être régénérée.
+2. Aux démarrages suivants, lancez uniquement `serve`. Reconnectez-vous à la console par e-mail et mot de passe. La session expire après huit heures ou à la déconnexion.
+3. Créez le compte joueur du chef, puis créez l’espace avec ce chef. Il en devient membre automatiquement. Le compte administrateur et le compte joueur sont distincts.
+4. Créez chaque joueur avec son pseudo et un espace initial facultatif. Copiez sa clé unique et transmettez-la en privé. Cochez ou décochez ensuite les espaces sous son nom pour modifier ses droits. Transférez le commandement avant de retirer un chef.
+5. Pour changer le mode d’inscription, choisissez **Administrateur uniquement** (par défaut) ou **Inscription ouverte** et cliquez sur **Enregistrer**. En mode ouvert, vous pouvez définir un espace d’accueil pour les futurs inscrits. Sans espace d’accueil, leurs comptes restent sans affectation jusqu’à votre intervention.
+
+**Mise à niveau** — Sauvegardez la base et mettez à jour serveur et clients ensemble. Les comptes, espaces et ordres sont conservés. Une ancienne clé d’administration encore valide peut initialiser le premier administrateur. Les chefs récupèrent automatiquement leurs espaces. Les invitations précédentes ne prouvent pas une appartenance permanente. Affectez les autres joueurs manuellement et utilisez **Renouveler la clé** pour les anciens comptes qui utilisaient un e-mail. Les anciennes connexions par e-mail des joueurs ne sont plus acceptées.
 
 ### Domaine public
 
@@ -75,7 +86,7 @@ handle /miracopilot/* {
 
 Vérifiez `https://loicdelaunay.com/miracopilot/health` puis ouvrez `https://loicdelaunay.com/miracopilot/admin`. Le proxy doit prendre en charge les WebSockets. Les routes fonctionnent également sans préfixe. Pour exposer directement le serveur en TLS, ajoutez à `serve` les arguments `--bind 0.0.0.0:8787 --cert /chemin/fullchain.pem --key /chemin/privkey.pem`.
 
-L’inscription est ouverte sans validation par e-mail. Avant ouverture publique, limitez les connexions au niveau du proxy, limitez l’accès à la console aux administrateurs et prévoyez un canal de récupération de compte. Les mots de passe sont hachés avec Argon2id.
+Avant ouverture publique, limitez les connexions au niveau du proxy, limitez l’accès à la console aux administrateurs et prévoyez un canal de récupération de compte. Le mot de passe administrateur est haché avec Argon2id.
 
 ### Gestion et sauvegarde
 
@@ -83,7 +94,6 @@ L’inscription est ouverte sans validation par e-mail. Avant ouverture publique
 |---|---|
 | `list` | Lister les comptes, espaces et chefs sans afficher les secrets |
 | `rotate-key Orion` | Remplacer la clé personnelle |
-| `rotate-invite Horizon` | Remplacer l’invitation commune |
 | `delete-room Horizon` | Supprimer l’espace et ses directives |
 | `delete-account Orion` | Supprimer le compte et ses directives. Supprimer d’abord les espaces que ce joueur dirige |
 
@@ -95,7 +105,7 @@ Les [sections 4 et 5 de la licence RSI](https://github.com/cig-oss/starcitizen-s
 
 Le client conserve uniquement l’adresse du serveur et les préférences de démo et de mise à jour dans `%LOCALAPPDATA%\MiraCopilot\data\client.db`. Fermez le client puis supprimez cette base pour réinitialiser les préférences. Les secrets ne sont pas enregistrés par MIRA. Si vous avez copié une phrase ou une clé, pensez à votre historique de presse-papiers.
 
-La base serveur conserve les e-mails et les hachages de mot de passe, les noms des comptes et des espaces, les empreintes des secrets aléatoires de 256 bits et le dernier ordre de chaque joueur jusqu’à remplacement, annulation ou suppression. La présence et les statuts sont temporaires. Pour le support ou la suppression des données, contactez l’administrateur du serveur. Avant de distribuer le client, communiquez aux joueurs ses coordonnées de support et de confidentialité ainsi que vos règles de conservation des sauvegardes.
+La base serveur conserve l’e-mail et le hachage du mot de passe administrateur, les éventuels anciens identifiants hachés et e-mails, les affectations, les noms des comptes et des espaces, les empreintes des secrets aléatoires de 256 bits et le dernier ordre de chaque joueur jusqu’à remplacement, annulation ou suppression. La présence et les statuts sont temporaires. Pour le support ou la suppression des données, contactez l’administrateur du serveur. Avant de distribuer le client, communiquez aux joueurs ses coordonnées de support et de confidentialité ainsi que vos règles de conservation des sauvegardes.
 
 ## Versions et mises à jour
 

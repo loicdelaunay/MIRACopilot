@@ -526,7 +526,7 @@ impl Panel {
             return card()
                 .child(cap(I::UsersRound, "Rejoindre une escouade", ICE))
                 .child(label(
-                    "Créez un compte ou connectez-vous avec votre e-mail et l’invitation de votre espace.",
+                    "Utilisez votre clé personnelle et choisissez un espace dans les réglages.",
                     16.,
                     DIM,
                 ))
@@ -760,78 +760,139 @@ impl Panel {
         let mut remote = card()
             .flex_1()
             .child(cap(I::UsersRound, "Serveur d’escouade", MINT))
-            .child(field("Adresse WebSocket", &self.url))
             .child(
                 row()
                     .child(button(
                         cx,
-                        "login-mode",
-                        I::UserRound,
-                        "Connexion",
-                        ICE,
-                        !self.register,
-                        |p, _, _| p.register = false,
-                    ))
-                    .child(button(
-                        cx,
-                        "register-mode",
-                        I::UsersRound,
-                        "Inscription",
-                        MINT,
-                        self.register,
-                        |p, _, _| p.register = true,
-                    )),
-            )
-            .when(self.register, |e| e.child(field("Pseudo", &self.nickname)))
-            .child(field("E-mail MIRA", &self.email))
-            .child(field("Mot de passe MIRA", &self.password))
-            .child(field(
-                if self.register {
-                    "Invitation de l’espace · facultative"
-                } else {
-                    "Invitation de l’espace"
-                },
-                &self.invite,
-            ))
-            .child(
-                row()
-                    .child(button(
-                        cx,
-                        "join",
-                        I::RadioTower,
-                        if self.register {
-                            "Créer mon compte"
-                        } else {
-                            "Se connecter et rejoindre"
+                        "offline",
+                        I::Unplug,
+                        "Hors ligne",
+                        DIM,
+                        false,
+                        |p, _, _| {
+                            p.offline();
+                            p.page = Page::Me;
                         },
-                        MINT,
-                        true,
-                        Panel::join,
                     ))
-                    .when(self.connection.is_some(), |e| {
-                        e.child(button(
+                    .when(self.account.is_some(), |r| {
+                        r.child(button(
                             cx,
-                            "leave",
-                            I::Unplug,
-                            "Quitter",
+                            "logout",
+                            I::LockKeyhole,
+                            "Déconnexion",
                             RED,
                             false,
                             |p, _, _| {
-                                p.stop_sharing();
-                                p.connection = None;
-                                p.shared = Default::default();
-                                p.target = None;
+                                p.offline();
+                                p.account = None;
                             },
                         ))
                     }),
             );
-        if self.connection.is_some() {
-            let color = if self.shared.registered || self.shared.squad.is_some() {
-                MINT
-            } else {
-                GOLD
-            };
-            remote = remote.child(label(self.shared.status.clone(), 14., color));
+        if let Some(account) = &self.account {
+            remote = remote
+                .child(strong(
+                    format!("{}  •  Mes espaces", account.name),
+                    18.,
+                    INK,
+                ))
+                .child(label(account.url.clone(), 14., DIM));
+            if account.created {
+                remote = remote
+                    .child(label(
+                        "Sauvegardez votre clé avant de quitter cette session.",
+                        14.,
+                        GOLD,
+                    ))
+                    .child(button(
+                        cx,
+                        "copy-key",
+                        I::LockKeyhole,
+                        "Copier ma clé",
+                        GOLD,
+                        false,
+                        |p, _, cx| {
+                            if let Some(a) = &p.account {
+                                cx.write_to_clipboard(ClipboardItem::new_string(a.key.clone()));
+                            }
+                        },
+                    ));
+            }
+            for (index, room) in account.rooms.iter().enumerate() {
+                let name = room.clone();
+                let active = self.shared.squad.as_ref().is_some_and(|s| s.room == *room);
+                remote = remote.child(button(
+                    cx,
+                    ("space", index),
+                    I::UsersRound,
+                    room.clone(),
+                    MINT,
+                    active,
+                    move |p, _, _| {
+                        if !active {
+                            p.select_room(name.clone());
+                        }
+                    },
+                ));
+            }
+            remote = remote.child(button(
+                cx,
+                "reload-spaces",
+                I::RadioTower,
+                "Quitter et actualiser la liste",
+                ICE,
+                false,
+                |p, _, _| p.select_room(String::new()),
+            ));
+        } else {
+            remote = remote
+                .child(field("Adresse WebSocket", &self.url))
+                .child(
+                    row()
+                        .child(button(
+                            cx,
+                            "login-mode",
+                            I::UserRound,
+                            "Connexion",
+                            ICE,
+                            !self.register,
+                            |p, _, _| p.register = false,
+                        ))
+                        .child(button(
+                            cx,
+                            "register-mode",
+                            I::UsersRound,
+                            "Inscription",
+                            MINT,
+                            self.register,
+                            |p, _, _| p.register = true,
+                        )),
+                )
+                .child(if self.register {
+                    field("Pseudo", &self.nickname)
+                } else {
+                    field("Clé personnelle", &self.key)
+                })
+                .child(button(
+                    cx,
+                    "join",
+                    I::RadioTower,
+                    if self.register {
+                        "Créer mon compte"
+                    } else {
+                        "Afficher mes espaces"
+                    },
+                    MINT,
+                    true,
+                    Panel::join,
+                ));
+        }
+        if !self.demo && !self.shared.status.is_empty() {
+            remote = remote.child(label(
+                self.shared.status.clone(),
+                14.,
+                if self.account.is_some() { MINT } else { GOLD },
+            ));
         }
         col().gap_4().child(row().child(strong("Connexions",29.,INK)).child(div().flex_1())
             .child(button(cx,"demo",I::Orbit,if self.demo{"Quitter la démo"}else{"Essayer la démo hors ligne"},GOLD,false,|p,_,_|{p.simulate(!p.demo);p.page=Page::Me;})))

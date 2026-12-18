@@ -10,23 +10,21 @@ pub const VERSION: &str = match option_env!("MIRA_RELEASE_VERSION") {
 #[serde(deny_unknown_fields)]
 pub struct Login {
     pub key: String,
-    pub invite: String,
+    #[serde(default)]
+    pub room: String,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Credentials {
-    pub email: String,
-    pub password: String,
-    pub register_as: Option<String>,
-    pub invite: String,
+pub struct Signup {
+    pub name: String,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Access {
-    Player(Credentials),
-    Legacy(Login),
+    Login(Login),
+    Signup(Signup),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -165,7 +163,11 @@ pub enum Action {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Event {
-    Registered,
+    Spaces {
+        name: String,
+        rooms: Vec<String>,
+        key: Option<String>,
+    },
     Welcome(String),
     State(Squad),
     Error(String),

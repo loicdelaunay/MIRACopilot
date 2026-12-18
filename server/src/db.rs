@@ -19,7 +19,18 @@ pub fn open(path: &std::path::Path) -> Result<Connection> {
             leader TEXT NOT NULL REFERENCES accounts(name));
         CREATE TABLE IF NOT EXISTS orders(room TEXT REFERENCES rooms(name) ON DELETE CASCADE,
             player TEXT REFERENCES accounts(name) ON DELETE CASCADE, payload TEXT NOT NULL,
-            PRIMARY KEY(room,player));")?;
+            PRIMARY KEY(room,player));
+        CREATE TABLE IF NOT EXISTS administrator(id INTEGER PRIMARY KEY CHECK(id=1),email TEXT NOT NULL,password TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS sessions(hash BLOB PRIMARY KEY, expires INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS policy(id INTEGER PRIMARY KEY CHECK(id=1),opened INTEGER NOT NULL, lobby TEXT COLLATE NOCASE REFERENCES rooms(name) ON DELETE SET NULL);
+        INSERT OR IGNORE INTO policy VALUES(1,0,NULL);
+        CREATE TABLE IF NOT EXISTS memberships(player TEXT COLLATE NOCASE REFERENCES accounts(name) ON DELETE CASCADE,
+            room TEXT COLLATE NOCASE REFERENCES rooms(name) ON DELETE CASCADE, PRIMARY KEY(player,room));
+        INSERT OR IGNORE INTO memberships SELECT leader,name FROM rooms;
+        CREATE TRIGGER IF NOT EXISTS leader_access AFTER INSERT ON rooms BEGIN
+            INSERT OR IGNORE INTO memberships VALUES(NEW.leader,NEW.name); END;
+        CREATE TRIGGER IF NOT EXISTS transfer_access AFTER UPDATE OF leader ON rooms BEGIN
+            INSERT OR IGNORE INTO memberships VALUES(NEW.leader,NEW.name); END;")?;
     Ok(db)
 }
 
@@ -27,7 +38,7 @@ pub fn digest(key: &str) -> Vec<u8> {
     Sha256::digest(key).to_vec()
 }
 
-fn token(prefix: &str) -> String {
+pub fn token(prefix: &str) -> String {
     let bytes: [u8; 32] = rand::rng().random();
     format!(
         "{prefix}_{}",
@@ -72,39 +83,82 @@ pub fn room(db: &Connection, name: &str, leader: &str) -> Result<String> {
         )? == 1,
         "Chef inconnu"
     );
-    Ok(code)
+    Ok(name.into())
 }
 
-pub fn rotate_room(db: &Connection, name: &str) -> Result<String> {
-    let code = token("join");
-    ensure!(
+pub fn assign(db: &Connection, name: &str, room: &str, enabled: bool) -> Result<()> {
+    if enabled {
         db.execute(
-            "UPDATE rooms SET invite_hash=?2 WHERE name=?1",
-            params![name, digest(&code)]
-        )? == 1,
-        "Espace inconnu"
+            "INSERT OR IGNORE INTO memberships VALUES(?,?)",
+            [name, room],
+        )?;
+    } else {
+        ensure!(
+            !db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM rooms WHERE name=? AND leader=? COLLATE NOCASE)",
+                [room, name],
+                |r| r.get::<_, bool>(0)
+            )?,
+            "Transférez d’abord le commandement"
+        );
+        db.execute(
+            "DELETE FROM memberships WHERE player=? AND room=?",
+            [name, room],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn spaces(db: &Connection, key: &[u8]) -> Result<(String, Vec<String>)> {
+    let name: String = db
+        .query_row("SELECT name FROM accounts WHERE key_hash=?", [key], |r| {
+            r.get(0)
+        })
+        .map_err(|_| anyhow::anyhow!("Clé joueur incorrecte"))?;
+    let mut q=db.prepare("SELECT r.name FROM rooms r JOIN memberships m ON m.room=r.name WHERE m.player=? ORDER BY r.name")?;
+    let rooms = q
+        .query_map([&name], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok((name, rooms))
+}
+
+pub fn signup(db: &mut Connection, name: &str) -> Result<String> {
+    let tx = db.transaction()?;
+    let (open, lobby): (bool, Option<String>) =
+        tx.query_row("SELECT opened,lobby FROM policy", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    ensure!(
+        open,
+        "Inscription fermée • demandez une clé à l’administrateur"
     );
-    Ok(code)
+    let key =
+        account(&tx, name, false).map_err(|_| anyhow::anyhow!("Pseudo invalide ou déjà pris"))?;
+    if let Some(room) = lobby {
+        assign(&tx, name, &room, true)?;
+    }
+    tx.commit()?;
+    Ok(key)
 }
 
 pub struct Ticket {
     pub key: Vec<u8>,
-    pub invite: Vec<u8>,
+    pub room: String,
 }
 impl From<&Login> for Ticket {
     fn from(value: &Login) -> Self {
         Self {
             key: digest(&value.key),
-            invite: digest(&value.invite),
+            room: value.room.clone(),
         }
     }
 }
 pub fn auth(db: &Connection, login: &Ticket) -> Result<Option<(String, String, String)>> {
     Ok(db
         .query_row(
-            "SELECT a.name,r.name,r.leader FROM accounts a CROSS JOIN rooms r
-        WHERE key_hash=?1 AND invite_hash=?2",
-            params![login.key, login.invite],
+            "SELECT a.name,r.name,r.leader FROM accounts a JOIN memberships m ON m.player=a.name JOIN rooms r ON r.name=m.room
+        WHERE key_hash=?1 AND r.name=?2",
+            params![login.key, login.room],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?)
@@ -145,10 +199,10 @@ pub fn persist(db: &mut Connection, old: &Squad, new: &Squad) -> Result<()> {
 
 pub fn admin_key(db: &Connection) -> Result<String> {
     let key = token("admin");
-    db.execute(
-        "INSERT OR REPLACE INTO management VALUES(1,?)",
+    ensure!(db.execute(
+        "INSERT OR REPLACE INTO management SELECT 1,? WHERE NOT EXISTS(SELECT 1 FROM administrator)",
         [digest(&key)],
-    )?;
+    )?==1,"Administrateur déjà configuré");
     Ok(key)
 }
 
@@ -158,23 +212,4 @@ pub fn admin(db: &Connection, key: &str) -> Result<bool> {
         [digest(key)],
         |r| r.get(0),
     )?)
-}
-
-pub fn save_player(
-    db: &mut Connection,
-    name: &str,
-    email: &str,
-    hash: &str,
-    reset: bool,
-) -> Result<Vec<u8>> {
-    validate(name)?;
-    let tx = db.transaction()?;
-    let key = account(&tx, name, reset)?;
-    tx.execute("INSERT INTO players VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET password_hash=excluded.password_hash,email=excluded.email",params![name,email,hash])?;
-    tx.commit()?;
-    Ok(digest(&key))
-}
-
-pub fn player(db: &Connection, email: &str) -> Result<Option<(String, Vec<u8>)>> {
-    Ok(db.query_row("SELECT p.password_hash,a.key_hash FROM players p JOIN accounts a USING(name) WHERE p.email=?",[email],|r|Ok((r.get(0)?,r.get(1)?))).optional()?)
 }
